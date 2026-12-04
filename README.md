@@ -48,6 +48,10 @@ RKV_ROCM_SMOKE=1 python -m pytest -v -s tests/test_rocm_smoke.py
 
 This runs known-good and intentionally faulty candidates on GPU, checks the generated response witness, and distinguishes unstable quiet controls from a probe byte mismatch. Opting in with the wrong runtime/device is a setup error, not a skip or a scientific result. The smoke does not exercise Primus. See [the measured controls, witnesses and coverage limits](PROVENANCE.md#device-validation) for the separate historical reproductions.
 
+### Primus-Turbo YAKK census
+
+The [census ledger and findings](docs/primus-yakk/README.md) track the original 922 contracts and separate fresh device observations from historical scores. [AMA-354](docs/primus-yakk/AMA-354.md) uses a different stock build and is tracked outside the census.
+
 ### Historical Primus trials
 
 Inside an isolated single-MI355X environment with the pinned stock software already installed, run each command in **two independent cold processes**, with an empty private home/cache each time. The first three commands require Primus-Turbo `de8fa6ca` (dev4); the fourth requires `25fb2df6` (dev26).
