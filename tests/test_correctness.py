@@ -1,0 +1,103 @@
+import torch
+
+from rocm_kernel_verifier.correctness import (
+    INCORRECT_DTYPE,
+    INCORRECT_NUMERICAL,
+    INCORRECT_SHAPE,
+    PASSED,
+    compare_outputs,
+)
+
+
+def test_compare_outputs_passes_close_tensors():
+    expected = torch.tensor([1.0, 2.0])
+    actual = torch.tensor([1.0, 2.00001])
+    result = compare_outputs(actual, expected, atol=1.0e-4, rtol=1.0e-4)
+    assert result.status == PASSED
+
+
+def test_compare_outputs_reports_exact_ratio_at_threshold():
+    expected = torch.ones(61, 1024)
+    actual = expected.clone()
+    actual[0, 0] = 0
+    threshold = (expected.numel() - 1) / expected.numel()
+    result = compare_outputs(actual, expected, atol=0, rtol=0, required_matched_ratio=threshold)
+    assert result.status == PASSED
+    assert result.matched_ratio == threshold
+
+
+def test_compare_outputs_reports_shape_mismatch():
+    result = compare_outputs(torch.ones(2), torch.ones(2, 1), atol=1.0e-5, rtol=1.0e-5)
+    assert result.status == INCORRECT_SHAPE
+
+
+def test_compare_outputs_reports_dtype_mismatch():
+    result = compare_outputs(
+        torch.ones(2, dtype=torch.float32),
+        torch.ones(2, dtype=torch.float64),
+        atol=1.0e-5,
+        rtol=1.0e-5,
+    )
+    assert result.status == INCORRECT_DTYPE
+
+
+def test_compare_outputs_reports_numerical_mismatch():
+    result = compare_outputs(torch.tensor([10.0]), torch.tensor([1.0]), atol=1.0e-5, rtol=1.0e-5)
+    assert result.status == INCORRECT_NUMERICAL
+
+
+def test_verify_reference_and_independent_inputs():
+    from rocm_kernel_verifier.correctness import verify_reference
+    options = dict(atol=0, rtol=0, correctness_metric="snr", min_snr_db=40)
+    inputs = lambda: (torch.tensor([1., 2.]),)
+    assert verify_reference(lambda x: x.mul_(2), lambda x: x + x, inputs, **options).passed
+    assert not verify_reference(lambda x: x, lambda x: x + x, inputs, **options).passed
+
+
+def test_dedicated_copy_oracle_compares_nan_payloads_and_signed_zero():
+    from examples.copy_oracle import check_copy
+    x = torch.tensor([0, -32768, 0x7fc1], dtype=torch.int16).view(torch.bfloat16)
+    assert check_copy(torch.clone, x).passed
+    assert not check_copy(torch.abs, x).passed
+
+
+def test_reference_must_be_finite_and_malformed_budgets_are_rejected():
+    import pytest
+    x = torch.ones(1)
+    with pytest.raises(ValueError, match="finite real reference"):
+        compare_outputs(x, x * float('nan'), atol=0, rtol=0)
+    with pytest.raises(ValueError, match="invalid comparison"):
+        compare_outputs(x, x, atol=float('inf'), rtol=0)
+    huge = torch.tensor([2**60 + 1])
+    with pytest.raises(ValueError, match="integer outside"):
+        compare_outputs(huge, huge - 1, atol=0, rtol=0)
+
+
+def test_snr_zero_reference_does_not_hide_tiny_error():
+    zero = torch.zeros(1, dtype=torch.float64)
+    opts = dict(atol=0, rtol=0, correctness_metric="snr", min_snr_db=40)
+    assert compare_outputs(zero, zero, **opts).min_snr_db == float("inf")
+    r = compare_outputs(zero + 1e-200, zero, **opts)
+    assert r.status == INCORRECT_NUMERICAL and r.min_snr_db == -float("inf")
+
+
+def test_allclose_tiny_exact_reference_has_finite_snr():
+    tiny = torch.tensor([1e-200], dtype=torch.float64)
+    result = compare_outputs(tiny, tiny, atol=0, rtol=0)
+    assert result.passed and abs(result.min_snr_db - (-3880)) < 1e-8
+
+
+def test_live_device_check_precedes_comparison():
+    from rocm_kernel_verifier.correctness import verify_reference
+    inputs = lambda: (torch.ones(2),)
+    r = verify_reference(lambda x: (x, x.to("meta")), lambda x: (x, x), inputs,
+                         expected_device="cpu", atol=0, rtol=0)
+    assert r.status == "incorrect_device" and "output 1:" in r.message
+
+
+def test_snr_minimum_applies_to_each_output_and_nonfinite_actual_fails():
+    opts = dict(atol=0, rtol=0, correctness_metric="snr", min_snr_db=40)
+    x = torch.ones(3)
+    assert not compare_outputs((x, 2*x), (x, x), **opts).passed
+    result = compare_outputs(x * float('nan'), x, **opts)
+    assert not result.passed and result.metric == "snr"
