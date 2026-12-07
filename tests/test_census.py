@@ -1,5 +1,9 @@
 from collections import Counter
 import csv
+import hashlib
+import json
+from pathlib import Path
+import re
 
 import pytest
 import torch
@@ -71,3 +75,66 @@ def test_dispatch_must_match_both_scopes_and_minimum_hits(tmp_path):
     assert trace["scopes"] == [dict(tag=tag, matches=1, symbols=["primus_named_kernel"]) for tag in ("base", "probe")]
     with pytest.raises(ValueError, match="missing expected native compute"):
         check_dispatch(tmp_path, raw, dict(kernel_re="primus_named_kernel", kernel_min_dispatches=2))
+
+
+def test_independent_replay_index_covers_every_exact_historical_key():
+    docs = Path(__file__).resolve().parents[1] / "docs/primus-yakk"
+    ledger = docs / "historical-findings.tsv"
+    with ledger.open() as f:
+        expected = {}
+        for row in csv.DictReader(f, delimiter="\t"):
+            index, component = row["historical_validation_case"].split(":")
+            key = row["key"]
+            expected[key] = (f"{key.split('/')[0]}:{index}", "col" if component == "column_mxfp4" else component)
+    header, *cases = map(json.loads, (docs / "independent-replays.jsonl").read_text().splitlines())
+    manifest = header["manifest"]
+    assert manifest["schema"] == 1 and manifest["historical_findings_sha256"] == hashlib.sha256(ledger.read_bytes()).hexdigest()
+    assert manifest["primus_commit"] == "de8fa6ca7f4986334070d5ee62beee07552f8ad8" and manifest["seed"] == 42
+    assert len({r["screen_sha256"] for r in manifest["verifier_revisions"].values()}) == 1
+    rows = [(key["key"], (c["selector"], key["component"])) for c in cases for key in c["keys"]]
+    assert len(rows) == 19 and dict(rows) == expected
+    assert len(cases) == len({c["selector"] for c in cases}) == 17
+    assert len({c["replay"]["container_sha256"] for c in cases}) == 17
+    assert len({c["replay"]["guest_log_sha256"] for c in cases}) == 17
+    assert len({c[role]["run_id"] for c in cases for role in ("first", "replay")}) == 34
+    assert len({c[role]["dispatch"]["csv_sha256"]["kernel_trace"] for c in cases for role in ("first", "replay")}) == 34
+    admitted = {c[role]["host_log_sha256"] for c in cases for role in ("first", "replay")}
+    excluded, = manifest["excluded_attempts"]
+    assert excluded["selector"] == "dense:289" and excluded["reason"] == "postflight_vram_mismatch"
+    assert excluded["counted"] is False and excluded["host_log_sha256"] not in admitted
+
+    for case in cases:
+        first, replay = case["first"], case["replay"]
+        assert first["role"] == "first" and replay["role"] == "independent_replay" and replay["batch_size"] == 1
+        assert all(first[field] != replay[field] for field in ("container_sha256", "guest_log_sha256", "case_record_sha256"))
+        assert replay["revision"] == "pinned_063" and replay["dispatch"]["validation"] == "raw_trace_rechecked"
+        assert replay["dispatch"]["guest_pid"] > 0
+        assert first["signature"] == replay["signature"]
+        for run in (first, replay):
+            assert run["numeric_status"] == "fail" and run["profiler_exit"] == 0
+            assert run["closure"] == dict(container_exit=0, transport_exit=0, removed=True, idle_samples=4)
+            assert {s["tag"] for s in run["dispatch"]["scopes"]} >= {"base", "probe"}
+            assert all(s["matches"] >= s["symbol_count"] > 0 and s["symbol_prefixes"] for s in run["dispatch"]["scopes"])
+            digests = [case["catalog_row_sha256"], *(run[k] for k in ("run_id", "container_sha256", "host_log_sha256", "guest_log_sha256")),
+                       *run["dispatch"]["csv_sha256"].values(), *(s["symbols_sha256"] for s in run["dispatch"]["scopes"])]
+            assert all(re.fullmatch(r"[0-9a-f]{64}", d) for d in digests)
+            identity = json.dumps([run["container_sha256"], case["selector"]], separators=(",", ":"))
+            assert run["run_id"] == hashlib.sha256(identity.encode()).hexdigest()
+        signature = replay["signature"]
+        witness = signature["first"]
+        coordinate, expected_value, observed_value = {
+            "out": ([127, 184], 1, 0), "dx": ([127, 189], 1, 0),
+            "dA": ([0, 17], 0, "nan"), "col": ([32, 0], 7, 6),
+        }[witness["component"]]
+        assert (witness["check"], witness["coordinate"], witness["predicted"], witness["observed"]) == (
+            "base", coordinate, expected_value, observed_value)
+        for key in case["keys"]:
+            component = key["component"]
+            counts = {"out": (2, 2, 1), "dx": (2, 2, 1), "dA": (1024,) * 3, "dB": (2048,) * 3, "col": (32, 1056, 1024)}[component]
+            assert signature["components"][component]["errors"] == dict(zip(("base", "probe", "delta"), counts, strict=True))
+        if case["selector"].startswith("dense:"):
+            assert signature["native_snr_db"] == {phase: {"dA": "nan", "dB": "nan"} for phase in ("base", "probe")}
+        if "dw" in signature["components"]:
+            assert not any(signature["components"]["dw"]["errors"].values())
+        if "col" in signature["components"]:
+            assert signature["components"]["cs"]["errors"] == dict(base=16, probe=24, delta=8)
