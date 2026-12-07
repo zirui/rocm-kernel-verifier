@@ -67,6 +67,7 @@ def test_dispatch_must_match_both_scopes_and_minimum_hits(tmp_path):
             writer.writerows(rows)
     raw = dict(pid=pid, pci="0003:00:03.0", calls=[dict(tag="base", begin="b0", end="e0", devices=["cuda:0"]),
                                                    dict(tag="probe", begin="b1", end="e1", devices=["cuda:0"])])
-    assert len(check_dispatch(tmp_path, raw, dict(kernel_re="primus_named_kernel"))["scopes"]) == 2
+    trace = check_dispatch(tmp_path, raw, dict(kernel_re=["primus_named_kernel", "named_kernel"]))
+    assert trace["scopes"] == [dict(tag=tag, matches=1, symbols=["primus_named_kernel"]) for tag in ("base", "probe")]
     with pytest.raises(ValueError, match="missing expected native compute"):
         check_dispatch(tmp_path, raw, dict(kernel_re="primus_named_kernel", kernel_min_dispatches=2))

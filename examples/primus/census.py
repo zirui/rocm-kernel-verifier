@@ -136,9 +136,12 @@ def check_dispatch(trace, raw, case):
         ):
             raise ValueError("foreign, duplicate, or overlapping dispatch")
         hits = [[r for r in rows if re.search(p, r["Kernel_Name"])] for p in patterns]
-        if not all(hits) or len({r["Dispatch_Id"] for matches in hits for r in matches}) < case.get("kernel_min_dispatches", 1):
+        count = len({r["Dispatch_Id"] for matches in hits for r in matches})
+        if not all(hits) or count < case.get("kernel_min_dispatches", 1):
             raise ValueError(f"missing expected native compute in {call['tag']}")
-        scopes.append(dict(tag=call["tag"], hits=[[r["Dispatch_Id"], r["Kernel_Name"]] for matches in hits for r in matches]))
+        # Preserve full CSVs and hashes; don't copy every autotune dispatch into stdout.
+        symbols = sorted({r["Kernel_Name"] for matches in hits for r in matches})
+        scopes.append(dict(tag=call["tag"], matches=count, symbols=symbols))
     return dict(sha256=hashes, scopes=scopes)
 
 
