@@ -31,6 +31,10 @@ Generation uses a deterministic CPU reference, not the candidate, to predict the
 
 `verify_replay(quiet, probe, repeats=N)` snapshots the first quiet result, rechecks quiet stability, then compares defined contiguous output bytes on up to N probe calls. A quiet mismatch abstains; a probe mismatch reports a witness. The caller owns scheduling and must order writes, snapshots and buffer reuse. Neither a callback exception nor a missing device is evidence of corruption.
 
+### Using a check as a gate
+
+Use `verify_reference(...).passed` for a reference verdict. For `verify_pair`, accept only `status == "pass"`; `fail` carries the check and witness, `abstain` means the test could not decide, and `error` is not a numerical verdict. Save the report before interpreting it. The historical reproduction CLIs below have their own exit convention: finding a registered defect is a successful reproduction, not a passing candidate. Performance measurement and ranking belong to the caller.
+
 ## Run the checks
 
 From this checkout with Python ≥3.10 and a suitable PyTorch build:
