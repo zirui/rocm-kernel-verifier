@@ -1,0 +1,41 @@
+{"source": "primus_turbo/flydsl/fused_collective_gemm/a2a_gemm_kernel.py", "kernel": "a2a_gemm_kernel", "status": "incomplete", "reason": "unmodeled kernel effects", "file_claim_subprotocol": {"status": "pass", "scope": "model", "tasks": 8, "links": 28}}
+{"source": "primus_turbo/flydsl/fused_collective_gemm/ag_gemm_kernel.py", "kernel": "ag_gemm_kernel", "status": "incomplete", "reason": "unmodeled kernel effects", "file_claim_subprotocol": {"status": "pass", "scope": "model", "tasks": 8, "links": 28}}
+{"source": "primus_turbo/flydsl/fused_collective_gemm/gemm_a2a_kernel.py", "kernel": "gemm_a2a_kernel", "status": "incomplete", "reason": "unmodeled kernel effects", "file_claim_subprotocol": {"status": "pass", "scope": "model", "tasks": 8, "links": 28}}
+{"source": "primus_turbo/flydsl/fused_collective_gemm/gemm_rs_kernel.py", "kernel": "gemm_rs_kernel", "status": "incomplete", "reason": "unmodeled kernel effects", "file_claim_subprotocol": {"status": "pass", "scope": "model", "tasks": 8, "links": 28}}
+{"source": "primus_turbo/flydsl/mega/bf16/dispatch_grouped_gemm_bf16_kernel.py", "kernel": "dispatch_grouped_gemm_kernel", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega/bf16/dispatch_grouped_gemm_bf16_kernel.py", "kernel": "mega_bf16_dispatch_epoch_bump_kernel", "status": "pass", "scope": "epoch body, two launches"}
+{"source": "primus_turbo/flydsl/mega/bf16/dispatch_prologue_kernel.py", "kernel": "mega_bf16_dispatch_prologue_kernel", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega/bf16/grouped_gemm_bf16_kernel.py", "kernel": "mega_bf16_grouped_variable_k", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega/bf16/grouped_gemm_combine_bf16_kernel.py", "kernel": "grouped_gemm_combine_kernel", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega/bf16/grouped_gemm_combine_bf16_kernel.py", "kernel": "mega_bf16_combine_epoch_bump_kernel", "status": "pass", "scope": "epoch body, two launches"}
+{"source": "primus_turbo/flydsl/mega/fp8/dispatch_grouped_gemm_mxfp8_kernel.py", "kernel": "mega_fp8_dispatch_epoch_bump_kernel", "status": "pass", "scope": "epoch body, two launches"}
+{"source": "primus_turbo/flydsl/mega/fp8/dispatch_grouped_gemm_mxfp8_kernel.py", "kernel": "dispatch_grouped_gemm_mxfp8_kernel", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega/fp8/dispatch_prologue.py", "kernel": "mega_fp8_dispatch_prologue_kernel", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega/fp8/gemm_helper.py", "kernel": "mega_fp8_scale_preshuffle_ab", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega/fp8/grouped_gemm_combine_fp8_kernel.py", "kernel": "mega_fp8_combine_epoch_bump_kernel", "status": "pass", "scope": "epoch body, two launches"}
+{"source": "primus_turbo/flydsl/mega/fp8/grouped_gemm_combine_fp8_kernel.py", "kernel": "mega_fp8_grouped_gemm_combine_kernel", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega/fp8/quant.py", "kernel": "mega_fp8_rowwise_quant", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega/fp8/quant.py", "kernel": "mega_fp8_colwise_quant_grouped", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega/fp8/quant.py", "kernel": "mega_fp8_colwise_requant_grouped", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega/fp8/quant.py", "kernel": "mega_fp8_rowcol_dual_pack_grouped", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega/fp8/swiglu_mxfp8_kernel.py", "kernel": "swiglu_mxfp8_fwd_kern", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega/fp8/swiglu_mxfp8_kernel.py", "kernel": "gate_partial_reduce_kern", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega/fp8/swiglu_mxfp8_kernel.py", "kernel": "swiglu_bwd_dual_kern", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega/gfx1250/bf16/dispatch_gemm_kernel.py", "kernel": "mega_gfx1250_dispatch_epoch_bump", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega/gfx1250/bf16/dispatch_gemm_kernel.py", "kernel": "dispatch_gemm_nt", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega/gfx1250/bf16/gemm_combine_kernel.py", "kernel": "mega_gfx1250_combine_epoch_bump", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega/gfx1250/bf16/gemm_combine_kernel.py", "kernel": "gemm_combine_nt", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega/gfx1250/bf16/gemm_nt_tile.py", "kernel": "kernel_mega_nt", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega/gfx1250/bf16/variable_k.py", "kernel": "mega_gfx1250_grouped_variable_k", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega/gfx1250/bf16/x_redispatch_kernel.py", "kernel": "x_copy_signal", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega/gfx1250/bf16/x_redispatch_kernel.py", "kernel": "x_copy_wait", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega/gfx1250/dispatch_prologue_kernel.py", "kernel": "mega_gfx1250_dispatch_prologue_kernel", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega/gfx1250/swiglu_kernel.py", "kernel": "mega_gfx1250_swiglu_kernel", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega/gfx1250/swiglu_kernel.py", "kernel": "mega_gfx1250_swiglu_bwd_kernel", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/flydsl/mega_attn/a2a_attn_bwd_kernel.py", "kernel": "ulysses_a2a_attn_bwd_kernel", "status": "incomplete", "reason": "unmodeled kernel effects", "file_claim_subprotocol": {"status": "pass", "scope": "model", "tasks": 8, "links": 28}}
+{"source": "primus_turbo/flydsl/mega_attn/a2a_attn_kernel.py", "kernel": "ulysses_a2a_attn_fwd_kernel", "status": "incomplete", "reason": "unmodeled kernel effects", "file_claim_subprotocol": {"status": "pass", "scope": "model", "tasks": 8, "links": 28}}
+{"source": "primus_turbo/flydsl/mega_attn/a2a_kernel.py", "kernel": "ulysses_a2a_seq_to_heads_kernel", "status": "incomplete", "reason": "unmodeled kernel effects", "file_claim_subprotocol": {"status": "pass", "scope": "model", "tasks": 8, "links": 28}}
+{"source": "primus_turbo/flydsl/mega_attn/a2a_kernel.py", "kernel": "ulysses_a2a_heads_to_seq_kernel", "status": "incomplete", "reason": "unmodeled kernel effects", "file_claim_subprotocol": {"status": "pass", "scope": "model", "tasks": 8, "links": 28}, "push_gather_tile": {"status": "pass", "scope": "model", "tasks": 1536, "links": 765}}
+{"source": "primus_turbo/triton/moe/mega_moe_bias_kernel.py", "kernel": "expert_rows_sum_partial_kernel", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/triton/moe/mega_moe_bias_kernel.py", "kernel": "fc2_bias_backward_partial_kernel", "status": "incomplete", "reason": "unmodeled kernel effects"}
+{"source": "primus_turbo/triton/moe/mega_moe_bias_kernel.py", "kernel": "expert_partials_sum_kernel", "status": "incomplete", "reason": "unmodeled kernel effects"}

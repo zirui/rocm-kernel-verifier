@@ -27,6 +27,17 @@ if __name__ == '__main__':
             check_gemm_a2a(group, failures, **shape, K=1024)
             check_ag_gemm(group, failures, dims='small', T=300)
             check_gemm_rs(group, failures, dims='small', T=300)
+        elif sys.argv[1] == 'protocol_tile':
+            from primus_turbo.flydsl.fused_collective_gemm.workspace import get_collective_gemm_workspace
+            from primus_turbo.flydsl.mega_attn.a2a_kernel import ulysses_a2a_heads_to_seq
+
+            g = torch.Generator(device='cuda').manual_seed(107)
+            ref = torch.randn(256, 2, 8, generator=g, device='cuda', dtype=torch.bfloat16)
+            out = torch.full_like(ref[:128], float('nan'))
+            ws = get_collective_gemm_workspace(group, 4096)
+            ulysses_a2a_heads_to_seq([ref[:, rank:rank+1].contiguous()], [out], ws, seq_chunk=128)
+            if not torch.equal(out, ref[rank*128:(rank+1)*128]):
+                failures.append('heads_to_seq tile payload mismatch')
         elif sys.argv[1] == 'attention':
             check_forward(group, 32, 4, 128, 128, 128**-0.5, 1024, 256, 1, failures)
             check_a2a(group, 32, 4, 128, 128, 1024, 256, failures)

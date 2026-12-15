@@ -1,0 +1,98 @@
+import ast
+import os
+import subprocess
+
+import pytest
+
+from examples.primus.a2a_protocol import check_tile
+from examples.primus.mega_protocol import COMMON, REV, claim_model, epoch_model, scan
+from rocm_kernel_verifier.protocol import check_protocol
+
+
+def test_read_shares_must_return_before_reuse():
+    owners = {'slot': ['p', 'p']}
+    links = {('out', i): ('slot', i) for i in range(2)} | {('back', i): ('slot', i) for i in range(2)}
+    tasks = {i: [('take', ('out', i)), ('read', 'slot'), ('give', ('back', i))] for i in range(2)}
+    tasks['p'] = [('write', 'slot'), ('give', ('out', 0)), ('give', ('out', 1)),
+                  ('take', ('back', 0)), ('take', ('back', 1)), ('write', 'slot')]
+    assert check_protocol(tasks, owners, links)['status'] == 'pass'
+    tasks['p'][-2:] = reversed(tasks['p'][-2:])
+    assert check_protocol(tasks, owners, links)['reason'] == 'access without permission'
+
+
+def test_cyclic_wait_despite_locally_balanced_permissions():
+    tasks = {'a': [('take', 'y'), ('give', 'x')], 'b': [('take', 'x'), ('give', 'y')]}
+    result = check_protocol(tasks, {'X': ['a'], 'Y': ['b']}, {'x': ('X', 0), 'y': ('Y', 0)})
+    assert result['reason'] == 'cyclic wait' and result['cycle'][0] == result['cycle'][-1]
+
+
+@pytest.mark.parametrize('events,reason', [([('async_write', 'x'), ('give', 'k')], 'release without idle permission'),
+    ([('async_read', 'x'), ('write', 'x')], 'conflicting pending access'),
+    ([('write', 'x')], 'unmatched transfer'), ([('give', 'k'), ('give', 'k')], 'not a one-shot link'),
+    ([('unknown', 'x')], 'unmodeled effect')])
+def test_invalid_protocol(events, reason):
+    result = check_protocol({'a': events, 'b': [('take', 'k')]}, {'x': ['a']}, {'k': ('x', 0)})
+    assert result['reason'] == reason
+
+
+def test_early_publication_even_if_one_schedule_reads_correct_value():
+    # The lucky serialization p:give, p:write, c:take, c:read returns 42; that is not an ordering guarantee.
+    tasks = {'p': [('give', 1), ('write', 'slot')], 'c': [('take', 1), ('read', 'slot')]}
+    assert check_protocol(tasks, {'slot': ['p']}, {1: ('slot', 0)}) == {
+        'status': 'fail', 'reason': 'access without permission', 'task': 'p', 'step': 1,
+        'op': 'write', 'key': 'slot'}
+
+
+@pytest.fixture
+def primus():
+    path = os.getenv('RKV_PRIMUS_SOURCE')
+    if not path:
+        pytest.skip('set RKV_PRIMUS_SOURCE to a Primus checkout containing the scan revision')
+    return path
+
+
+def test_pinned_scan(primus):
+    rows = list(scan(primus))
+    assert len({row['kernel'] for row in rows}) == len(rows) == 41
+    assert [r['status'] for r in rows].count('pass') == 4
+    assert [r['file_claim_subprotocol']['status'] for r in rows if 'file_claim_subprotocol' in r] == ['pass'] * 8
+    assert [r['push_gather_tile']['status'] for r in rows if 'push_gather_tile' in r] == ['pass']
+
+
+@pytest.mark.parametrize('index', [0, 1, 2, 3])
+def test_claim_loses_ordering(primus, index):
+    tree = ast.parse(subprocess.check_output(['git', '-C', primus, 'show', f'{REV}:{COMMON}'], text=True))
+    body = next(f.body for f in tree.body if getattr(f, 'name', '') == 'claim_unit').copy()
+    sync = [s for s in body if ast.unparse(s) in ('fx.rocdl.s_waitcnt(0)', 'fx.gpu.barrier()')]
+    body.remove(sync[index])
+    assert claim_model(body)['status'] == 'fail'
+
+
+@pytest.mark.parametrize('old,new,status', [('fx.gpu.barrier()', 'pass', 'fail'),
+    ('fx.rocdl.s_waitcnt(0)', 'pass', 'fail'), ('order="release"', 'order="relaxed"', 'incomplete'),
+    ('flag_idxs, epoch,', 'flag_idxs, epoch + 1,', 'incomplete'),
+    ('memory_fence(order="acquire", scope="sys")', 'pass', 'incomplete'),
+    ('fx.gpu.barrier()', 'if thread_index < 256: fx.gpu.barrier()', 'fail')])
+def test_push_gather_rejects_weakened_protocol(primus, old, new, status):
+    src = subprocess.check_output(['git', '-C', primus, 'show', f'{REV}:primus_turbo/flydsl/mega_attn/a2a_kernel.py'], text=True)
+    assert old in src
+    result = check_tile(ast.parse(src.replace(old, new, 1)))
+    assert result['status'] == status
+
+
+def test_real_publisher_signals_before_join(primus):
+    src = subprocess.check_output(['git', '-C', primus, 'show', f'{REV}:primus_turbo/flydsl/mega_attn/a2a_kernel.py'], text=True)
+    tree = ast.parse(src)
+    body = next(f.body for f in tree.body if getattr(f, 'name', '') == '_push_unit')
+    assert isinstance(body[-1], ast.If) and ast.unparse(body[-2]) == 'fx.gpu.barrier()'
+    body[-2], body[-1] = body[-1], body[-2]
+    result = check_tile(tree)
+    assert result['status'] == 'fail' and result['reason'] == 'release without idle permission'
+
+
+def test_epoch_oracle_independent_of_candidate_arithmetic(primus):
+    path = 'primus_turbo/flydsl/mega/bf16/dispatch_grouped_gemm_bf16_kernel.py'
+    src = subprocess.check_output(['git', '-C', primus, 'show', f'{REV}:{path}'], text=True)
+    tree = ast.parse(src.replace(' + fx.Int64(addend)', ' + fx.Int64(1)'))
+    fn = next(f for f in ast.walk(tree) if getattr(f, 'name', '') == 'epoch_bump_kernel')
+    assert epoch_model(fn, {'addend': 2})['reason'] == 'epoch reference mismatch'

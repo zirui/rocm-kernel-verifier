@@ -39,6 +39,8 @@ Use `verify_reference(...).passed` for a reference verdict. For `verify_pair`, a
 
 When kernel source and launch arguments are available, check a producer/consumer boundary before launching the consumer. `check_handoff(producer, consumer, given=range(...), taken=range(...))` in `rocm_kernel_verifier/handoff.py` checks contiguous intervals of the **same buffer in the same units** and reports the first unowned index. Derive `given` from the actual producer and `taken` independently from the consumer's indexing and runtime arguments; check payload values separately with `compare_outputs`. This adapts MegaVerify's task decomposition, not its synchronization checker: passing one handoff proves neither absence of races nor deadlock freedom. For a one-to-one row transfer, `check_permutation(indices, rows)` also catches duplicate or missing rows even when every index is in bounds. Use it only where the contract requires exactly one occurrence of every row (not arbitrary top-k routes). For pooled workspaces, check the same input both cold and after a larger call. See the [Primus mega kernel inventory, device findings and reproduction commands](docs/primus-mega-scan.md).
 
+For **compositional synchronization checking**, `check_protocol(tasks, owners, links)` verifies task-local read/write permissions, async completion, one-shot release/acquire transfers and wait cycles for a finite protocol. Its `pass` is scoped to the supplied model. See the [worked example, Primus source scan, mutation tests and GPU control](docs/compositional-protocols.md); unsupported whole kernels are explicitly `incomplete`.
+
 ## Run the checks
 
 From this checkout with Python ≥3.10 and a suitable PyTorch build:
