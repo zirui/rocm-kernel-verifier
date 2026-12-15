@@ -5,6 +5,8 @@ import subprocess
 import pytest
 
 from examples.primus.a2a_protocol import check_tile
+from examples.primus.lds_refill import CASES, check_refill
+from examples.primus.mega_combine_link import combine_link
 from examples.primus.mega_protocol import COMMON, REV, claim_model, epoch_model, scan
 from rocm_kernel_verifier.protocol import check_protocol
 
@@ -57,6 +59,27 @@ def test_pinned_scan(primus):
     assert [r['status'] for r in rows].count('pass') == 4
     assert [r['file_claim_subprotocol']['status'] for r in rows if 'file_claim_subprotocol' in r] == ['pass'] * 8
     assert [r['push_gather_tile']['status'] for r in rows if 'push_gather_tile' in r] == ['pass']
+    assert [r['nt_b0_refill']['status'] for r in rows if 'nt_b0_refill' in r] == ['pass'] * 4
+    assert [r['quiescent_top1_push_reduce']['status'] for r in rows if 'quiescent_top1_push_reduce' in r] == ['pass']
+
+
+@pytest.mark.parametrize('pr', CASES)
+def test_historical_refill_pair(primus, pr):
+    rev, path, func = CASES[pr]
+    assert check_refill(primus, rev+'^', path, func)['reason'] == 'release without idle permission'
+    assert check_refill(primus, rev, path, func)['status'] == 'pass'
+    if pr == '724':
+        assert check_refill(primus, rev+'^', path, func, persistent=True)['status'] == 'pass'
+
+
+def test_combine_link_controls(primus):
+    path = 'primus_turbo/flydsl/mega/bf16/ep_intranode.py'
+    tree = ast.parse(subprocess.check_output(['git', '-C', primus, 'show', f'{REV}:{path}'], text=True))
+    assert combine_link(tree, quiescent=False)['status'] == 'incomplete'
+    assert combine_link(tree, quiescent=True, initial=(0, 1))['reason'] == 'stale flag satisfies next wait'
+    body = next(n.body for n in ast.walk(tree) if getattr(n, 'name', '') == 'push_rows')
+    body.remove(next(s for s in body if ast.unparse(s) == 'fx.rocdl.s_waitcnt(0)'))
+    assert combine_link(tree, quiescent=True)['reason'] == 'release without idle permission'
 
 
 @pytest.mark.parametrize('index', [0, 1, 2, 3])

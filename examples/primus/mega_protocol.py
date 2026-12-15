@@ -6,6 +6,8 @@ import sys
 from types import SimpleNamespace
 
 from examples.primus.a2a_protocol import check_tile
+from examples.primus.lds_refill import CASES, check_refill
+from examples.primus.mega_combine_link import combine_link
 from rocm_kernel_verifier.protocol import check_protocol
 
 REV = 'c64aea793f2cfcaed1bd2d43b4bc3c5afc757be0'
@@ -110,6 +112,13 @@ def scan(repo):
                     inc = (dict(addend=2) if 'bf16_dispatch' in name else dict(add_dispatch=2, add_ps=1)
                            if 'fp8_dispatch' in name else dict(add_combine=2 if 'bf16' in name else 1, add_reduce=1))
                     result = dict(source=path, kernel=name, **epoch_model(fn, inc))
+                if name in ('dispatch_grouped_gemm_kernel', 'grouped_gemm_combine_kernel',
+                            'dispatch_grouped_gemm_mxfp8_kernel', 'mega_fp8_grouped_gemm_combine_kernel'):
+                    _, tile, func = CASES['724' if '/bf16/' in path else '713']
+                    result['nt_b0_refill'] = check_refill(repo, REV, tile, func)
+                if name == 'grouped_gemm_combine_kernel':
+                    helpers = ast.parse(source('primus_turbo/flydsl/mega/bf16/ep_intranode.py'))
+                    result['quiescent_top1_push_reduce'] = combine_link(helpers, quiescent=True)
                 if uses_claim and calls_claim:
                     result['file_claim_subprotocol'] = claim
                 if name == "f'ulysses_a2a_{direction}_kernel'":
