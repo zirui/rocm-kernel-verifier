@@ -82,6 +82,29 @@ def test_combine_link_controls(primus):
     assert combine_link(tree, quiescent=True)['reason'] == 'release without idle permission'
 
 
+@pytest.mark.parametrize('mutation,status', [('late_poll', 'fail'), ('late_barrier', 'fail'),
+                                         ('unknown_poll', 'incomplete')])
+def test_combine_consumer_order(primus, mutation, status):
+    path = 'primus_turbo/flydsl/mega/bf16/ep_intranode.py'
+    tree = ast.parse(subprocess.check_output(['git', '-C', primus, 'show', f'{REV}:{path}'], text=True))
+    fn = next(n for n in tree.body if getattr(n, 'name', '') == 'topk_reduce_bf16_tile')
+    loop, = [n for n in fn.body if isinstance(n, ast.While)]
+    poll = next(stmt for stmt in loop.body if 'spin_until_flag_reaches(' in ast.unparse(stmt))
+    barrier = next(stmt for stmt in loop.body if ast.unparse(stmt) == 'fx.gpu.barrier()')
+    if mutation == 'unknown_poll':
+        next(n for n in ast.walk(poll) if isinstance(n, ast.Name) and n.id == 'spin_until_flag_reaches').id = 'other_wait'
+    else:
+        stmt = poll if mutation == 'late_poll' else barrier
+        loop.body.remove(stmt)
+        loop.body.insert(-1, stmt)  # after the payload load, before advancing token
+    result = combine_link(tree, quiescent=True)
+    assert result['status'] == status
+    if mutation == 'late_poll':
+        assert (result['task'], result['op'], result['key']) == (0, 'give', ('join', 0, 1))
+    elif mutation == 'late_barrier':
+        assert (result['task'], result['op'], result['key']) == (1, 'read', 'row0')
+
+
 @pytest.mark.parametrize('index', [0, 1, 2, 3])
 def test_claim_loses_ordering(primus, index):
     tree = ast.parse(subprocess.check_output(['git', '-C', primus, 'show', f'{REV}:{COMMON}'], text=True))
