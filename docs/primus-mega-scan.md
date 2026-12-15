@@ -2,7 +2,25 @@
 
 **Two confirmed handoff failures on gfx950, not two observed device faults.** BF16 rounds T up on the first call; MXFP8 instead retains a previous call's T. A cold test at T=127 distinguishes them. Neither failing consumer was launched. A timeout in a separate collective test is inconclusive.
 
-## Inventory and coverage
+## Follow-up: complete gfx950 device-entry scan
+
+At the same pin, node 218 dispatched **all 30 target kernel symbols on both MI355X ranks**. The [per-symbol ledger](primus-gfx950-launches.tsv) maps each source to the run where its exact `.kd` name appeared as a GPU event in both rank profiles. Counts: BF16 MoE 6, MXFP8 MoE 13, bias backward 3, Mega Attention 4, adjacent collective GEMMs 4. There are 29 launchable definition sites: the attention copy factory emits two directions; Triton's `_tile_rows_valid` is an inline helper, not a launch. gfx1250 is excluded. Coverage is at least one real invocation per entry, **not** all launch shapes, tunings, or EP sizes.
+
+The biased, peer-routed EP2 backward fixture checked seven components per rank against dense PyTorch: output, dX, d(routing weight), dW1, dW2, db1 and db2. All passed; BF16 max absolute error was zero for this input. MXFP8 used `atol=0.001, rtol=0.12`; the largest absolute difference was 0.375 on dW1. The scope is the composed op; this does not independently prove every helper's values. Separate upstream attention and collective cases passed their reference checks with the target kernels visible in the profiles.
+
+**A2A→GEMM follow-up:** the isolated launch and the `num_push=4` and `32` controls passed. The full CP2 quick suite, instrumented only to print case starts, hit a 120-second timeout; a subsequent warm run with a 460-second budget finished all cases and returned 0. Thus the earlier timeouts are not counted as a defect, nor is warm success a guarantee about cold progress. No additional confirmed defects in this scan.
+
+To reproduce on two visible gfx950 GPUs, include the pinned Primus checkout **and its tests** on `PYTHONPATH` in the previously documented environment. Run each mode in fresh processes:
+
+```sh
+export FLYDSL_AUTOTUNE=0
+for mode in bf16 fp8; do torchrun --standalone --nproc-per-node=2 -m examples.primus.mega_backward "$mode" || exit 1; done
+for mode in attention collective a2a_gemm; do torchrun --standalone --nproc-per-node=2 -m examples.primus.mega_collectives "$mode" || exit 1; done
+```
+
+Full rank profiles (unique GPU event names), numerical verdicts, quick-suite logs and exit codes: `/shared_nfs/zirui/tmp/rkv-launch-1QTw7uKm/`. SHA-256 of `RECEIPTS.sha256`: `75b3ddda761e00728893ca167d80c1dda2fe9a40c9ac4394407147000a9dc76d`. Only physical GPUs 6–7 were exposed. FLUX remained running on 0–5.
+
+## Initial inventory and coverage (before the follow-up)
 
 Pin: [`c64aea793f2cfcaed1bd2d43b4bc3c5afc757be0`](https://github.com/AMD-AGI/Primus-Turbo/tree/c64aea793f2cfcaed1bd2d43b4bc3c5afc757be0). Scope: all tracked production paths named `mega` (57 files including host wrappers, layout code and tile helpers), plus the adjacent four single-launch collective GEMMs. This is a source inventory, **not** a count of independent defects, compiled variants, or tested launches. To list every named definition, including epoch bumps and helpers, in the upstream checkout:
 
