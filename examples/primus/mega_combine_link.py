@@ -69,7 +69,7 @@ def combine_link(tree, *, quiescent, initial=(0, 0)):
             if (addr, index, value, scope) != ('flags', 128 * bank, expected, 'sys'):
                 raise ValueError('unexpected flag store')
             flags[bank] = value
-            producer.extend(('give', (ready, lane)) for lane in lanes)
+            producer.extend(('give_fresh' if lane == 0 else 'give', (ready, lane)) for lane in lanes)
 
         env = dict(fold_rows=[0], num_topk=1, epoch=expected, reduce_bank=bank*128, reduce_flag_addr='flags',
                    pool_row_to_recv_token_res=[0], recv_token_to_pool_rows_res=[0], pool_row_to_route_res=[0],

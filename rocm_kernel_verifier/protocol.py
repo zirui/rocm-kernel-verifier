@@ -9,6 +9,7 @@ def check_protocol(tasks, owners, links):
     Each task is a fixed list of (op, key). Read needs one share, write needs all.
     give/take are nonblocking release / blocking acquire on an initially empty mailbox;
     use fresh keys per generation, never merely label a reused hardware flag as fresh.
+    give_fresh additionally requires a local write since this task last gave any share of the region.
     Async accesses retain permission until ('drain', region). Inputs are model contracts,
     not inferred GPU instructions. Pass is for this model only, assuming eventual progress.
     """
@@ -26,6 +27,7 @@ def check_protocol(tasks, owners, links):
     endpoints = defaultdict(dict)
     for task, events in tasks.items():
         pending = {}
+        written = set()
         previous_link = None
         rights = held[task]
         counts = defaultdict(int)
@@ -34,6 +36,9 @@ def check_protocol(tasks, owners, links):
         for i, (op, key) in enumerate(events):
             here = (task, i)
             witness = dict(task=task, step=i, op=op, key=key)
+            fresh = op == 'give_fresh'
+            if fresh:
+                op = 'give'
             if op in ('give', 'take'):
                 if key not in links or op in endpoints[key]:
                     return dict(status='incomplete', reason='not a one-shot link', **witness)
@@ -46,6 +51,9 @@ def check_protocol(tasks, owners, links):
                 if op == 'give':
                     if token not in rights or region in pending:
                         return dict(status='fail', reason='release without idle permission', **witness)
+                    if fresh and region not in written:
+                        return dict(status='fail', reason='no fresh write before publication', **witness)
+                    written.discard(region)
                     rights.remove(token)
                     counts[region] -= 1
                 else:
@@ -61,6 +69,8 @@ def check_protocol(tasks, owners, links):
                     return dict(status='fail', reason='access without permission', **witness)
                 if key in pending and (write or pending[key] == 'async_write'):
                     return dict(status='fail', reason='conflicting pending access', **witness)
+                if write:
+                    written.add(key)
                 if op.startswith('async_'):
                     pending[key] = op
             else:

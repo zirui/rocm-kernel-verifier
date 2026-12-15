@@ -5,7 +5,7 @@ import subprocess
 import pytest
 
 from examples.primus.a2a_protocol import check_tile
-from examples.primus.lds_refill import CASES, check_refill
+from examples.primus.lds_refill import CASES, check_refill, refill_model
 from examples.primus.mega_combine_link import combine_link
 from examples.primus.mega_protocol import COMMON, REV, claim_model, epoch_model, scan
 from rocm_kernel_verifier.protocol import check_protocol
@@ -20,6 +20,16 @@ def test_read_shares_must_return_before_reuse():
     assert check_protocol(tasks, owners, links)['status'] == 'pass'
     tasks['p'][-2:] = reversed(tasks['p'][-2:])
     assert check_protocol(tasks, owners, links)['reason'] == 'access without permission'
+
+
+@pytest.mark.parametrize('write', ['write', 'async_write'])
+def test_fresh_give_requires_new_completed_write_after_return(write):
+    tasks = {'p': [(write, 'x'), ('drain', 'x'), ('give_fresh', 0), ('take', 1), ('give_fresh', 2)],
+             'c': [('take', 0), ('give', 1), ('take', 2)]}
+    links = dict.fromkeys(range(3), ('x', 0))
+    assert check_protocol(tasks, {'x': ['p']}, links)['reason'] == 'no fresh write before publication'
+    tasks['p'].insert(-1, ('write', 'x'))
+    assert check_protocol(tasks, {'x': ['p']}, links)['status'] == 'pass'
 
 
 def test_cyclic_wait_despite_locally_balanced_permissions():
@@ -70,6 +80,40 @@ def test_historical_refill_pair(primus, pr):
     assert check_refill(primus, rev, path, func)['status'] == 'pass'
     if pr == '724':
         assert check_refill(primus, rev+'^', path, func, persistent=True)['status'] == 'pass'
+
+
+@pytest.mark.parametrize('pr', ['713', 'dense724'])
+def test_unreachable_mma_is_not_a_drain(primus, pr):
+    rev, path, func = CASES['713' if pr == '713' else '724']
+    if pr == 'dense724':
+        path = 'gemm/gemm_bf16_kernel.py'
+    assert check_refill(primus, rev, path, func)['status'] == 'pass'
+    text = subprocess.check_output(['git', '-C', primus, 'show', f'{rev}^:primus_turbo/flydsl/{path}'], text=True)
+    tree = ast.parse(text)
+    assert refill_model(tree, func)['reason'] == 'release without idle permission'
+    fn = next(n for n in tree.body if getattr(n, 'name', '') == func)
+    loop = next(n for n in fn.body if isinstance(n, ast.For) and ast.unparse(n.iter) == 'range_constexpr(K_ITERS - 2)')
+    barrier = next(i for i, n in enumerate(loop.body) if ast.unparse(n) == 'rocdl.s_barrier()')
+    mma = next(n for n in loop.body if isinstance(n, ast.Assign) and ast.unparse(n.value).startswith(('mfma.call(', '_mma(')))
+    loop.body.insert(barrier, ast.If(test=ast.Constant(False), body=[mma], orelse=[]))
+    assert refill_model(tree, func)['reason'] == 'release without idle permission'
+    loop.body[barrier].test = ast.Name(id='unknown_predicate', ctx=ast.Load())
+    assert refill_model(tree, func)['status'] == 'incomplete'
+
+
+@pytest.mark.parametrize('guard', [None, 'epoch == 1'])
+def test_combine_requires_payload_every_generation(primus, guard):
+    path = 'primus_turbo/flydsl/mega/bf16/ep_intranode.py'
+    tree = ast.parse(subprocess.check_output(['git', '-C', primus, 'show', f'{REV}:{path}'], text=True))
+    fn = next(n for n in ast.walk(tree) if getattr(n, 'name', '') == 'push_rows')
+    index = next(i for i, stmt in enumerate(fn.body) if 'push_payload(' in ast.unparse(stmt))
+    if guard is None:
+        del fn.body[index]
+    else:
+        fn.body[index] = ast.If(test=ast.parse(guard, mode='eval').body, body=[fn.body[index]], orelse=[])
+    result = combine_link(ast.fix_missing_locations(tree), quiescent=True)
+    assert result['status'] == 'fail' and result['reason'] == 'no fresh write before publication'
+    assert result['key'][0] == ('ready', 1, 1 if guard is None else 2)
 
 
 def test_combine_link_controls(primus):
@@ -124,6 +168,19 @@ def test_push_gather_rejects_weakened_protocol(primus, old, new, status):
     assert old in src
     result = check_tile(ast.parse(src.replace(old, new, 1)))
     assert result['status'] == status
+
+
+@pytest.mark.parametrize('omit,reason', [('copy_rows', 'no fresh write before publication'),
+                                         ('fx.rocdl.s_waitcnt', 'release without idle permission')])
+def test_a2a_producer_obligations(primus, omit, reason):
+    path = 'primus_turbo/flydsl/mega_attn/a2a_kernel.py'
+    tree = ast.parse(subprocess.check_output(['git', '-C', primus, 'show', f'{REV}:{path}'], text=True))
+    push = next(f for f in tree.body if getattr(f, 'name', '') == '_push_unit')
+    call, = [n for n in ast.walk(push) if isinstance(n, ast.Expr) and isinstance(n.value, ast.Call)
+             and ast.unparse(n.value.func) == omit]
+    call.value = ast.BoolOp(op=ast.And(), values=[ast.Constant(False), call.value])
+    result = check_tile(ast.fix_missing_locations(tree))
+    assert result['status'] == 'fail' and result['reason'] == reason
 
 
 def test_real_publisher_signals_before_join(primus):

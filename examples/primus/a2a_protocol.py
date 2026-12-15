@@ -60,7 +60,7 @@ def check_tile(tree):
                 if barriers == 0 and push:
                     for row, w in enumerate(columns[rank]):
                         if row and tid in (0, row):
-                            events.append(('take' if tid == 0 else 'give', ('join', w)))
+                            events.append(('take' if tid == 0 else 'give_fresh', ('join', w)))
                 if barriers == 0 and not push:
                     for w in owners:
                         if w and tid in (0, w // 4):
@@ -68,8 +68,10 @@ def check_tile(tree):
                 barriers += 1
 
             def publish(addr, idx, epoch, *, scope, order):
-                op = 'give' if (scope, order) == ('sys', 'release') else 'unsupported store'
-                events.extend((op, (addr, idx, epoch, w)) for w in columns[rank])
+                for row, w in enumerate(columns[rank]):
+                    op = 'give_fresh' if row == tid else 'give'  # other writers handed their vectors to the leader
+                    events.append((op if (scope, order) == ('sys', 'release') else 'unsupported store',
+                                   (addr, idx, epoch, w)))
 
             def poll(addr, ids, epoch, *_):
                 for idx in ids:
