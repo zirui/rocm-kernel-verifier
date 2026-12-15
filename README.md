@@ -35,6 +35,10 @@ Generation uses a deterministic CPU reference, not the candidate, to predict the
 
 Use `verify_reference(...).passed` for a reference verdict. For `verify_pair`, accept only `status == "pass"`; `fail` carries the check and witness, `abstain` means the test could not decide, and `error` is not a numerical verdict. Save the report before interpreting it. The historical reproduction CLIs below have their own exit convention: finding a registered defect is a successful reproduction, not a passing candidate. Performance measurement and ranking belong to the caller.
 
+## Optional white-box check: task handoffs
+
+When kernel source and launch arguments are available, check a producer/consumer boundary before launching the consumer. `check_handoff(producer, consumer, given=range(...), taken=range(...))` in `rocm_kernel_verifier/handoff.py` checks contiguous intervals of the **same buffer in the same units** and reports the first unowned index. Derive `given` from the actual producer and `taken` independently from the consumer's indexing and runtime arguments; check payload values separately with `compare_outputs`. This adapts MegaVerify's task decomposition, not its synchronization checker: passing one handoff proves neither absence of races nor deadlock freedom. For a one-to-one row transfer, `check_permutation(indices, rows)` also catches duplicate or missing rows even when every index is in bounds. Use it only where the contract requires exactly one occurrence of every row (not arbitrary top-k routes). For pooled workspaces, check the same input both cold and after a larger call. See the [Primus mega kernel inventory, device findings and reproduction commands](docs/primus-mega-scan.md).
+
 ## Run the checks
 
 From this checkout with Python ≥3.10 and a suitable PyTorch build:
