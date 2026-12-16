@@ -183,5 +183,7 @@ def test_unstable_or_aliased_inputs_cannot_be_certified():
     ref = lambda a: a if torch.equal(a, x) else a + next(bias)
     p, m = generate_probe(ref, (x,), vary=(0,), bounds={"y": 0})
     assert p is None and "unstable" in m["reason"] and m["attempts"] == 1
+    assert m["reason_code"] == "invalid_model"
     p, m = generate_probe(torch.add, (x, x), vary=(0,), bounds={"y": 0})
     assert p is None and "aliases" in m["reason"] and m["attempts"] == 0
+    assert m["reason_code"] == "unsupported_input"

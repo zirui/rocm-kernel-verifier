@@ -41,7 +41,7 @@ def check_protocol(tasks, owners, links):
                 op = 'give'
             if op in ('give', 'take'):
                 if key not in links or op in endpoints[key]:
-                    return dict(status='incomplete', reason='not a one-shot link', **witness)
+                    return dict(status='incomplete', reason_code='invalid_model', reason='not a one-shot link', **witness)
                 endpoints[key][op] = here
                 if previous_link is not None:
                     graph.add(here, previous_link)
@@ -74,7 +74,7 @@ def check_protocol(tasks, owners, links):
                 if op.startswith('async_'):
                     pending[key] = op
             else:
-                return dict(status='incomplete', reason='unmodeled effect', **witness)
+                return dict(status='incomplete', reason_code='unsupported_input', reason='unmodeled effect', **witness)
         if pending:
             return dict(status='fail', reason='task exits with pending access', task=task)
     for key in links:

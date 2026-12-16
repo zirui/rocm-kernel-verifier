@@ -35,6 +35,7 @@ def test_replay_synthetic_delayed_corruption_in_reused_packed_output():
     assert verify_replay(lambda: values, probe, repeats=8) == {
         "status": "fail", "phase": "probe", "control_calls": 2, "attempts": 3,
         "component": 1, "reason": "byte mismatch", "byte_index": 1, "expected": 2, "actual": 130,
+        "reason_code": "mismatch",
     }
     assert len(calls) == 3
 
@@ -55,7 +56,7 @@ def test_replay_abstains_when_probe_does_not_return_outputs():
 
     report = verify_replay(lambda: torch.tensor(0), unavailable, repeats=1)
     assert report == {"status": "abstain", "control_calls": 2, "attempts": 1, "phase": "probe",
-                      "reason": "callback raised RuntimeError: probe unavailable"}
+                      "reason": "callback raised RuntimeError: probe unavailable", "reason_code": "candidate_exception"}
 
 
 def test_replay_synthetic_control_drift_in_reused_output_abstains():
@@ -70,6 +71,7 @@ def test_replay_synthetic_control_drift_in_reused_output_abstains():
     assert verify_replay(control, probe, repeats=1) == {
         "status": "abstain", "phase": "control", "control_calls": 2, "attempts": 0,
         "component": 0, "reason": "byte mismatch", "byte_index": 0, "expected": 6, "actual": 7,
+        "reason_code": "invalid_model",
     }
 
 
@@ -83,7 +85,7 @@ def test_replay_synthetic_bitwise_difference(quiet, changed):
     assert verify_replay(lambda: before, lambda: after, repeats=1) == {
         "status": "fail", "phase": "probe", "control_calls": 2, "attempts": 1,
         "component": 0, "reason": "byte mismatch", "byte_index": offset,
-        "expected": expect[offset], "actual": actual[offset],
+        "expected": expect[offset], "actual": actual[offset], "reason_code": "mismatch",
     }
 
 
@@ -126,7 +128,9 @@ def test_replay_rejects_bad_repeat_bounds_without_calling(repeats):
 
     assert verify_replay(unexpected, unexpected, repeats=repeats) == {
         "status": "abstain", "control_calls": 0, "attempts": 0, "reason": "repeats must be a positive integer",
+        "reason_code": "invalid_model",
     }
     assert verify_replay(unexpected, None, repeats=1) == {
         "status": "abstain", "control_calls": 0, "attempts": 0, "reason": "control and probe must be callable",
+        "reason_code": "invalid_model",
     }

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import torch
@@ -27,6 +27,8 @@ class CorrectnessResult:
     min_snr_db: float | None = None
     required_snr_db: float | None = None
     metric: str = "allclose"
+    reason_code: str | None = None
+    witness: dict[str, Any] | None = field(default=None, hash=False)
 
     @property
     def passed(self) -> bool:
@@ -65,15 +67,17 @@ def compare_outputs(
     if not expected_tensors or any(not t.numel() or not t.isfinite().all() or t.is_complex() for t in expected_tensors):
         raise ValueError("oracle requires nonempty finite real reference tensors")
 
-    def rejected(status, message):
+    def rejected(status, message, witness=None):
         return CorrectnessResult(status, math.inf, math.inf, 0., atol, rtol, message,
-                                 required_snr_db=min_snr_db, metric=correctness_metric)
+                                 required_snr_db=min_snr_db, metric=correctness_metric,
+                                 reason_code="mismatch", witness=witness)
 
     if len(actual_tensors) != len(expected_tensors):
         return rejected(INCORRECT_OUTPUT_COUNT, f"expected {len(expected_tensors)} outputs, got {len(actual_tensors)}")
     max_abs = max_rel = 0.
     matched_count = total_elems = 0
     min_observed_snr = math.inf
+    witness = None
     for idx, (y, ref) in enumerate(zip(actual_tensors, expected_tensors)):
         if device is not None and (y.device.type != device.type or (device.index is not None and y.device != device)):
             return rejected(INCORRECT_DEVICE, f"output {idx}: expected device {device}, got {y.device}")
@@ -83,8 +87,14 @@ def compare_outputs(
             return rejected(INCORRECT_DTYPE, f"output {idx}: expected dtype {ref.dtype}, got {y.dtype}")
         if y.is_complex():
             raise ValueError("complex output not supported")
-        if not y.isfinite().all():
-            return rejected(INCORRECT_NUMERICAL, f"output {idx}: contains NaN or Inf")
+        finite = y.isfinite()
+        if not finite.all():
+            flat = int(finite.logical_not().flatten().int().argmax())
+            coord = tuple(map(int, torch.unravel_index(torch.tensor(flat), y.shape))) if y.ndim else ()
+            expected = ref[coord].item()
+            return rejected(INCORRECT_NUMERICAL, f"output {idx}: contains NaN or Inf",
+                            dict(output_index=idx, coordinate=list(coord), actual=y[coord].item(),
+                                 expected=expected, budget=atol + rtol * abs(expected)))
         yf, rf = y.detach().to(device=ref.device, dtype=torch.float64), ref.detach().double()
         if any(not t.is_floating_point() and (v.abs() >= 2**52).any() for t, v in ((y, yf), (ref, rf))):
             raise ValueError("integer outside exact FP64 delta range; use a dedicated oracle")
@@ -95,7 +105,8 @@ def compare_outputs(
             raise ValueError("FP64 comparison overflow")
         max_abs = max(max_abs, error.max().item())
         max_rel = max(max_rel, (error / rf.abs().clamp_min(1e-12)).max().item())
-        matched_count += int((error <= budget).sum())
+        matched = int((error <= budget).sum())
+        matched_count += matched
         total_elems += y.numel()
         # kernel-evals power convention, including its epsilon and zero-reference case.
         if signal:
@@ -107,6 +118,16 @@ def compare_outputs(
         else:
             # With an exactly zero reference any nonzero error fails, even if its square underflows.
             snr = -math.inf if error.count_nonzero() else math.inf
+        if correctness_metric == "snr":
+            record = snr < min_observed_snr and snr < min_snr_db
+        else:
+            record = witness is None and matched < y.numel()
+        if record:
+            excess = error if correctness_metric == "snr" else error - budget
+            flat = int(excess.argmax())
+            coord = tuple(map(int, torch.unravel_index(torch.tensor(flat), y.shape))) if y.ndim else ()
+            witness = dict(output_index=idx, coordinate=list(coord), actual=yf[coord].item(),
+                           expected=rf[coord].item(), budget=budget[coord].item())
         min_observed_snr = min(min_observed_snr, snr)
 
     matched = matched_count / total_elems
@@ -127,6 +148,8 @@ def compare_outputs(
         min_snr_db=min_observed_snr,
         required_snr_db=min_snr_db,
         metric=correctness_metric,
+        reason_code=None if status == PASSED else "mismatch",
+        witness=None if status == PASSED else witness,
     )
 
 

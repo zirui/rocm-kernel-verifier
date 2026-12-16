@@ -46,6 +46,7 @@ def generate_probe(reference, inputs, *, vary, bounds, seed=0, max_attempts=16, 
     output names to absolute per-phase budgets for this reference and domain.
     """
     meta = {"attempts": 0}
+    code = "invalid_model"
     try:
         if (type(seed) is not int or not 0 <= seed < 2**63 or
                 type(max_attempts) is not int or not 1 <= max_attempts <= 64):
@@ -59,6 +60,7 @@ def generate_probe(reference, inputs, *, vary, bounds, seed=0, max_attempts=16, 
         if replacement is not None and (type(replacement) not in (int, float) or not math.isfinite(replacement)):
             raise ValueError("replacement must be a finite real scalar")
         meta.update(seed=seed, max_attempts=max_attempts, vary=list(vary), bounds=dict(bounds))
+        code = "unsupported_input"
         storage = set()
         for v in inputs:
             if isinstance(v, torch.Tensor):
@@ -81,11 +83,13 @@ def generate_probe(reference, inputs, *, vary, bounds, seed=0, max_attempts=16, 
         with io.BytesIO() as buf:
             torch.save(base, buf)
             meta["sample_sha256"] = hashlib.sha256(buf.getbuffer()).hexdigest()
+        code = "invalid_model"
         if valid is not None and not valid(*copy_args(base)):
             raise ValueError("base outside declared domain")
         before = _observe(reference, base, len(bounds))
         rng = random.Random(seed)
         for attempt in range(max_attempts):
+            code = "invalid_model"
             meta["attempts"] = attempt + 1
             arg = vary[attempt % len(vary)]
             x = base[arg]
@@ -106,13 +110,13 @@ def generate_probe(reference, inputs, *, vary, bounds, seed=0, max_attempts=16, 
                 if not math.isfinite(new[0]):
                     raise ValueError("replacement is nonfinite in payload dtype")
             if old == new:
-                reason = "sampled values are equal"
+                code, reason = "unobservable_probe", "sampled values are equal"
                 continue
             probe = list(copy_args(base))
             for k, value in zip(indices, new):
                 probe[arg].view(-1)[k] = value
             if valid is not None and not valid(*copy_args(probe)):
-                reason = "edit outside declared domain"
+                code, reason = "unsupported_input", "edit outside declared domain"
                 continue
             after = _observe(reference, probe, len(bounds))
             outputs = []
@@ -125,10 +129,10 @@ def generate_probe(reference, inputs, *, vary, bounds, seed=0, max_attempts=16, 
                 outputs.append(Output(name, y, delta, bound, bound, dt))
             issue = signal_issue(outputs)
             if issue:
-                reason = issue["reason"]
+                code, reason = "unobservable_probe", issue["reason"]
                 continue
             edit = {"arg": arg, "flat_indices": indices, "old": old, "new": new}
             return Pair(base, tuple(probe), check, tuple(outputs)), meta | {"status": "generated", "edit": edit}
     except Exception as exc:  # Bad sample, domain or trusted reference, not a candidate failure.
         reason = f"{type(exc).__name__}: {exc}"
-    return None, meta | {"status": "abstain", "reason": reason}
+    return None, meta | {"status": "abstain", "reason": reason, "reason_code": code}

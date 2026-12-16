@@ -33,13 +33,66 @@ Generation uses a deterministic CPU reference, not the candidate, to predict the
 
 ### Using a check as a gate
 
-Use `verify_reference(...).passed` for a reference verdict. For `verify_pair`, accept only `status == "pass"`; `fail` carries the check and witness, `abstain` means the test could not decide, and `error` is not a numerical verdict. Save the report before interpreting it. The historical reproduction CLIs below have their own exit convention: finding a registered defect is a successful reproduction, not a passing candidate. Performance measurement and ranking belong to the caller.
+Accept only an explicit pass on **every required check**, and retain the original reports. RKV keeps each entry point's existing verdict names:
+
+| Entry point | Pass | Non-pass |
+|---|---|---|
+| `verify_reference`, `compare_outputs` | `.passed` (`status == "passed"`) | `incorrect_*` is a mismatch; invalid options, unsupported data, and callback exceptions can raise. |
+| `generate_probe` | `generated` means a test was prepared, **not** that the candidate passed | `abstain` means no usable probe was generated. |
+| `verify_pair` | `pass` | `fail` is a mismatch, `abstain` is no verdict, `error` is an execution failure. |
+| `compare_measured_pair`, `compare_screen_pair` | `pass` | `fail` is a mismatch; `abstain` is no verdict. The exact comparator can raise on invalid inputs. The census comparator retains `runtime_error` for a candidate output ABI mismatch. |
+| `verify_replay` | `pass` | `fail` is a stressed mismatch; `abstain` includes unstable controls, unsupported outputs and callback exceptions. |
+| `check_handoff`, `check_permutation`, `check_protocol` | `pass` at the declared scope | `fail` is a violated obligation; protocol `incomplete` is no verdict. Invalid declarations can raise. |
+
+When present, `reason_code` is machine-readable: `resource_unavailable` (requested CUDA not available), `unsupported_input`, `unobservable_probe`, `invalid_model` (including invalid oracle data or quiet control), `candidate_exception` (a caught execution callback exception), or `mismatch`. Codes refine the verdict; they do not replace it. Existing exceptions still propagate and some checks report their verdict without a code. Do not parse English diagnostics or treat an exception as evidence of wrong numbers. The historical CLIs below have a separate exit convention.
+
+`dumps_report(result, indent=2)` from `rocm_kernel_verifier` returns strict JSON for reports with JSON-compatible fields. Nonfinite floats become the strings `"nan"`, `"inf"`, and `"-inf"`, including in nested witnesses; the result in memory is unchanged. A reference comparison that finds a numerical mismatch reports a representative `witness` with output index, coordinate, actual, expected and element budget. For SNR, the element budget is diagnostic; the SNR threshold still decides the verdict. Structural mismatches have no element coordinate.
+
+**Callback verification** (one independent input per call):
+
+```python
+from pathlib import Path
+import torch
+from rocm_kernel_verifier import dumps_report
+from rocm_kernel_verifier.correctness import verify_reference
+
+candidate = lambda x: x + x
+reference = lambda x: 2 * x
+report = verify_reference(candidate, reference, lambda: (torch.arange(4.),),
+                          atol=0, rtol=0, expected_device="cpu")
+Path("callback-report.json").write_text(dumps_report(report, indent=2))
+if not report.passed:
+    raise SystemExit("candidate did not pass verification")
+# All required checks passed; the caller may now benchmark.
+```
+
+**Captured outputs** (RKV does not execute either implementation):
+
+```python
+from pathlib import Path
+import torch
+from rocm_kernel_verifier import dumps_report
+from rocm_kernel_verifier.correctness import compare_outputs
+
+# Stand-ins for outputs already captured by an external runner.
+buffers = {"candidate": torch.tensor([2., 4.]), "reference": torch.tensor([2., 4.])}
+actual, expected = (buffers[k].detach().clone() for k in ("candidate", "reference"))
+report = compare_outputs(actual, expected, atol=0, rtol=0)
+Path("captured-report.json").write_text(dumps_report(report, indent=2))
+if not report.passed:
+    raise SystemExit("candidate did not pass verification")
+# All required checks passed; the caller may now benchmark.
+```
+
+**Execution and tensor contracts.** Reference checks compare dtype by default and enforce candidate device only when requested. They compare values, not strides, aliasing or input preservation. The task owns the input domain, oracle, tolerances and legal edits. Callback factories must recreate independent, equivalent inputs (including the required stride and alias relationships); an in-place kernel needs fresh state and explicit mutation checks if preservation is required. Probe generation needs a repeatable CPU reference and contiguous, non-aliased CPU inputs with zero storage offsets. `verify_pair` copies its inputs, refuses shared storage or copies that change strides/offsets, and checks output dtype, device, shape and strided layout. Packed data requires decoded values or a suitable exact oracle. Use replay only when bitwise repeatability is part of the contract, and compare only defined bytes.
+
+Order GPU writes before snapshots and comparisons, and snapshot before reusing buffers. Use a clone on the appropriate stream with the necessary synchronization; `detach()` alone does not snapshot. Callbacks run in the calling process and **are not a sandbox**. Execution isolation, timeouts, retries, benchmarking and ranking belong to the caller.
 
 ## Optional white-box check: task handoffs
 
 When kernel source and launch arguments are available, check a producer/consumer boundary before launching the consumer. `check_handoff(producer, consumer, given=range(...), taken=range(...))` in `rocm_kernel_verifier/handoff.py` checks contiguous intervals of the **same buffer in the same units** and reports the first unowned index. Derive `given` from the actual producer and `taken` independently from the consumer's indexing and runtime arguments; check payload values separately with `compare_outputs`. This adapts MegaVerify's task decomposition, not its synchronization checker: passing one handoff proves neither absence of races nor deadlock freedom. For a one-to-one row transfer, `check_permutation(indices, rows)` also catches duplicate or missing rows even when every index is in bounds. Use it only where the contract requires exactly one occurrence of every row (not arbitrary top-k routes). For pooled workspaces, check the same input both cold and after a larger call. See the [Primus mega kernel inventory, device findings and reproduction commands](docs/primus-mega-scan.md).
 
-For **compositional synchronization checking**, `check_protocol(tasks, owners, links)` verifies task-local read/write permissions, async completion, one-shot release/acquire transfers and wait cycles for a finite protocol. Its `pass` is scoped to the supplied model. See the [worked example, Primus source scan, mutation tests and GPU control](docs/compositional-protocols.md); unsupported whole kernels are explicitly `incomplete`.
+For **compositional synchronization checking**, `check_protocol(tasks, owners, links)` verifies task-local read/write permissions, async completion, one-shot release/acquire transfers and wait cycles for a finite protocol. Its `pass` is scoped to the supplied model, launch assumptions and covered paths. Bind the model and its evidence to the **current candidate** (for example, record the source or build digest and launch configuration, and rederive or revalidate the model after edits). A passing old model cannot certify a new kernel, and a passing helper cannot certify a whole launch. See the [worked example, Primus source scan, mutation tests and GPU control](docs/compositional-protocols.md); unsupported whole kernels are explicitly `incomplete`.
 
 ## Run the checks
 

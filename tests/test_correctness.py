@@ -1,4 +1,10 @@
+import json
+import math
+
+import pytest
 import torch
+
+from rocm_kernel_verifier import dumps_report
 
 from rocm_kernel_verifier.correctness import (
     INCORRECT_DTYPE,
@@ -62,7 +68,6 @@ def test_dedicated_copy_oracle_compares_nan_payloads_and_signed_zero():
 
 
 def test_reference_must_be_finite_and_malformed_budgets_are_rejected():
-    import pytest
     x = torch.ones(1)
     with pytest.raises(ValueError, match="finite real reference"):
         compare_outputs(x, x * float('nan'), atol=0, rtol=0)
@@ -101,3 +106,40 @@ def test_snr_minimum_applies_to_each_output_and_nonfinite_actual_fails():
     assert not compare_outputs((x, 2*x), (x, x), **opts).passed
     result = compare_outputs(x * float('nan'), x, **opts)
     assert not result.passed and result.metric == "snr"
+
+
+def test_reference_witness_names_output_coordinate_and_element_budget():
+    expected = torch.ones(2, 2)
+    actual = expected.clone()
+    actual[1, 0] = 3
+    result = compare_outputs((expected, actual), (expected, expected), atol=0.25, rtol=0.25)
+    assert result.reason_code == "mismatch"
+    assert result.witness == dict(output_index=1, coordinate=[1, 0], actual=3, expected=1, budget=0.5)
+    assert json.loads(dumps_report(result))["witness"] == result.witness
+    # SNR can fail even when the representative coordinate is within element budget.
+    snr = compare_outputs(actual, expected, atol=10, rtol=0, correctness_metric="snr", min_snr_db=40)
+    assert not snr.passed and snr.witness["coordinate"] == [1, 0] and snr.witness["budget"] == 10
+
+
+def test_strict_report_roundtrip_preserves_verdict_and_encodes_nonfinite_values():
+    from rocm_kernel_verifier.protocol import check_protocol
+
+    zero = torch.tensor(0.)
+    good = compare_outputs(zero, zero, atol=0, rtol=0)
+    bad = compare_outputs(torch.tensor(float('nan')), zero, atol=0, rtol=0)
+    incomplete = check_protocol({'p': [('unknown', 'x')]}, {'x': ['p']}, {})
+    assert incomplete['reason_code'] == 'unsupported_input'
+    reports = good, bad, incomplete, {'nested': (float('-inf'), float('inf'), float('nan'))}
+    data = [json.loads(dumps_report(report)) for report in reports]
+    assert data[0]['status'] == 'passed' and data[0]['min_snr_db'] == 'inf'
+    assert data[1]['status'] == 'incorrect_numerical'
+    assert data[1]['witness'] == dict(output_index=0, coordinate=[], actual='nan', expected=0, budget=0)
+    assert data[2]['status'] == 'incomplete' and data[3]['nested'] == ['-inf', 'inf', 'nan']
+    assert math.isnan(bad.witness['actual'])
+
+
+def test_reference_callback_exceptions_still_propagate():
+    from rocm_kernel_verifier.correctness import verify_reference
+
+    with pytest.raises(ZeroDivisionError):
+        verify_reference(lambda x: 1 / 0, lambda x: x, lambda: (torch.ones(1),), atol=0, rtol=0)

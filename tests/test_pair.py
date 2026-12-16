@@ -56,14 +56,23 @@ def test_pair_abstains_when_copy_breaks_input_aliases(phase):
                 "step", (output,))
     report = verify_pair(pair, candidate)
     assert report == {"device": "cpu", "status": "abstain", "check": phase,
-                      "reason": "copy would break input storage aliases"}, (report, calls)
+                      "reason": "copy would break input storage aliases", "reason_code": "unsupported_input"}, (report, calls)
     assert calls == ([False] if phase == "probe" else [])
 
 
-def test_analytic_pair_abstains_for_unresolvable_edit_and_distinguishes_exception():
+def test_analytic_pair_abstains_for_unresolvable_edit_and_distinguishes_exception(monkeypatch):
     x = torch.tensor([1., 0.])
     p = x + 1
     pair = Pair((x,), (p,), "delta", (Output("y", x, p - x, 1., 1., x.dtype),))
-    assert verify_pair(pair, lambda v: v)["status"] == "abstain"
+    report = verify_pair(pair, lambda v: v)
+    assert (report["status"], report["reason_code"]) == ("abstain", "unobservable_probe")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    assert verify_pair(pair, lambda v: v, device="cuda")["reason_code"] == "resource_unavailable"
+    assert verify_pair(pair, lambda v: v, device="mps")["reason_code"] == "unsupported_input"
+    pair.outputs[0].base_bound = -1
+    assert verify_pair(pair, lambda v: v)["reason_code"] == "invalid_model"
     pair.outputs[0].base_bound = pair.outputs[0].probe_bound = 0
-    assert verify_pair(pair, lambda v: 1 / 0)["status"] == "error"
+    assert verify_pair(pair, lambda v: v)["status"] == "pass"
+    assert verify_pair(pair, lambda v: x)["reason_code"] == "mismatch"
+    report = verify_pair(pair, lambda v: 1 / 0)
+    assert (report["status"], report["reason_code"]) == ("error", "candidate_exception")

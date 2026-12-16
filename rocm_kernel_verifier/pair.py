@@ -88,34 +88,36 @@ def verify_pair(pair: Pair, candidate: Callable, *, device: str = "cpu") -> dict
     """Check the same prepared pair on any number of independent black boxes."""
     report = {"device": device}
     if not _supported(device):
-        return report | {"status": "abstain", "reason": f"unsupported or unavailable device: {device}"}
+        return report | {"status": "abstain", "reason": f"unsupported or unavailable device: {device}",
+                         "reason_code": "resource_unavailable" if device == "cuda" else "unsupported_input"}
     # Recipe validation normalizes bounds and model tensors; leave the caller's pair alone.
     outputs = tuple(replace(out) for out in pair.outputs)
     for out in outputs:
         try:
             out.validate()
         except (TypeError, ValueError, RuntimeError) as exc:
-            return report | {"status": "abstain", "check": "model", "component": out.name, "reason": str(exc)}
+            return report | {"status": "abstain", "check": "model", "component": out.name,
+                             "reason": str(exc), "reason_code": "invalid_model"}
     issue = signal_issue(outputs)
     if issue:
-        return report | {"status": "abstain", "check": pair.check} | issue
+        return report | {"status": "abstain", "check": pair.check, "reason_code": "unobservable_probe"} | issue
 
     snapshots = {}
     for phase, inputs in (("base", pair.base), ("probe", pair.probe)):
+        unsupported = report | {"status": "abstain", "check": phase, "reason_code": "unsupported_input"}
         for v in inputs:
             if isinstance(v, torch.Tensor):
                 if v.layout != torch.strided or v.is_nested or v.is_meta or v.is_quantized:
-                    return report | {"status": "abstain", "check": phase, "reason": "unsupported input tensor storage"}
+                    return unsupported | {"reason": "unsupported input tensor storage"}
             elif type(v) not in (int, float, bool, str, torch.dtype, type(None)):
-                return report | {"status": "abstain", "check": phase, "reason": "requires immutable non-tensor inputs"}
+                return unsupported | {"reason": "requires immutable non-tensor inputs"}
         args = copy_args(inputs, device)
         storage = set()
         for source, copied in zip(inputs, args):
             if not isinstance(source, torch.Tensor) or source.layout != torch.strided:
                 continue
             if (source.stride(), source.storage_offset()) != (copied.stride(), copied.storage_offset()):
-                return report | {"status": "abstain", "check": phase,
-                                 "reason": "copy changed input stride or storage offset"}
+                return unsupported | {"reason": "copy changed input stride or storage offset"}
             # Independent copies cannot retain shared backing storage.
             if not source.numel() or source.device.type == "meta":
                 continue
@@ -123,17 +125,17 @@ def verify_pair(pair: Pair, candidate: Callable, *, device: str = "cpu") -> dict
             if ptr:
                 key = (source.device, ptr)
                 if key in storage:
-                    return report | {"status": "abstain", "check": phase,
-                                     "reason": "copy would break input storage aliases"}
+                    return unsupported | {"reason": "copy would break input storage aliases"}
                 storage.add(key)
         target = next((v.device for v in args if isinstance(v, torch.Tensor)), None)
         if target is None:
-            return report | {"status": "abstain", "reason": "pair requires at least one tensor input"}
-        failure = report | {"status": "fail", "check": phase}
+            return unsupported | {"reason": "pair requires at least one tensor input"}
+        failure = report | {"status": "fail", "check": phase, "reason_code": "mismatch"}
         try:
             result = candidate(*args)
         except Exception as exc:
-            return failure | {"status": "error", "reason": f"candidate raised {type(exc).__name__}: {exc}"}
+            return failure | {"status": "error", "reason_code": "candidate_exception",
+                              "reason": f"candidate raised {type(exc).__name__}: {exc}"}
         if len(outputs) == 1:
             results = (result,)  # single-output tasks return a Tensor, not a tuple
         elif isinstance(result, (tuple, list)) and len(result) == len(outputs):
@@ -152,7 +154,8 @@ def verify_pair(pair: Pair, candidate: Callable, *, device: str = "cpu") -> dict
                                  "actual": str(spec), "expected": str(wanted)}
             actual = y.detach().to(device="cpu", dtype=torch.float64, copy=True)
             if y.is_complex() or (not y.is_floating_point() and (actual.abs() >= 2**52).any()):
-                return detail | {"status": "abstain", "reason": "requires real outputs within exact FP64 delta range"}
+                return detail | {"status": "abstain", "reason_code": "unsupported_input",
+                                 "reason": "requires real outputs within exact FP64 delta range"}
             if phase == "base":
                 snapshots[i] = actual
                 checks = [("base", actual, out.base, out.base_bound)]

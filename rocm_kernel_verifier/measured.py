@@ -37,4 +37,7 @@ def compare_measured_pair(base, probe, expected_base, expected_probe):
                 first[name] = {"index": list(map(int, index)), "actual": x if actual[i].isfinite() else str(x),
                                "expected": gold[i].item()}
     status = ("fail" if first else "pass") if support else "abstain"
-    return dict(status=status, errors=errors, predicted_changes=support, forbidden_changes=forbidden, first=first)
+    report = dict(status=status, errors=errors, predicted_changes=support, forbidden_changes=forbidden, first=first)
+    if status != "pass":
+        report["reason_code"] = "mismatch" if support else "unobservable_probe"
+    return report
